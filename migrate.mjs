@@ -19,12 +19,16 @@ const url  = new URL(dbUrl);
 const name = url.pathname.replace(/^\//, '');
 url.pathname = '/postgres';
 
+// postgres.js connection errors (bad host, auth failure) don't always populate
+// .message — print .code and the raw error too so failures are diagnosable.
+const describe = e => `${e.code ?? ''} ${e.message ?? ''}`.trim() || String(e);
+
 const admin = postgres(url.toString(), { max: 1 });
 try {
   await admin.unsafe(`CREATE DATABASE "${name}"`);
   console.log(`[migrate] Database "${name}" created.`);
 } catch (e) {
-  if (!e.message?.includes('already exists')) console.warn('[migrate] DB warn:', e.message);
+  if (!e.message?.includes('already exists')) console.warn('[migrate] DB warn:', describe(e));
 }
 await admin.end();
 
@@ -39,8 +43,8 @@ while (retries-- > 0) {
     console.log('[migrate] Migrations applied.');
     process.exit(0);
   } catch (e) {
-    if (retries === 0) { console.error('[migrate] Failed:', e.message); process.exit(1); }
-    console.warn(`[migrate] Not ready, retrying (${retries} left)…`);
+    if (retries === 0) { console.error('[migrate] Failed:', describe(e)); process.exit(1); }
+    console.warn(`[migrate] Not ready (${describe(e)}), retrying (${retries} left)…`);
     await new Promise(r => setTimeout(r, 3000));
   }
 }
