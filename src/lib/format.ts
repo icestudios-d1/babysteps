@@ -27,6 +27,13 @@ export function fmtDuration(secs: number): string {
   return `${m}m ${String(s).padStart(2, '0')}s`;
 }
 
+/** Current local time formatted for <input type="datetime-local">. */
+export function nowForDatetimeLocal(): string {
+  const d = new Date();
+  const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 16);
+}
+
 export const FEED_LABELS: Record<string, string> = {
   left_breast:  'L Breast',
   right_breast: 'R Breast',

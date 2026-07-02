@@ -9,11 +9,12 @@ import {
   deleteVitals,
   endFeed,
   logDiaper,
+  logPastFeed,
   logVitals,
   savePushSubscription,
   startFeed,
 } from './actions';
-import { FEED_LABELS, fmtClock, formatAge, timeAgo } from '@/lib/format';
+import { FEED_LABELS, fmtClock, formatAge, nowForDatetimeLocal, timeAgo } from '@/lib/format';
 
 export type ActivityItem = {
   type: 'feed' | 'diaper' | 'vitals';
@@ -69,6 +70,25 @@ export default function HomeClient(props: Props) {
   // ── Feed timer ─────────────────────────────────────────────────────────────
   const [elapsed, setElapsed] = React.useState<number | null>(null);
   const [amountMl, setAmountMl] = React.useState('');
+
+  // ── Log a past feed (missed starting the timer) ─────────────────────────────
+  const [showPastFeed, setShowPastFeed] = React.useState(false);
+  const [pastFeed, setPastFeed] = React.useState({
+    method:      'left_breast',
+    startedAt:   nowForDatetimeLocal(),
+    durationMin: '15',
+    amountMl:    '',
+  });
+
+  const savePastFeed = () =>
+    run(async () => {
+      const r = await logPastFeed(pastFeed);
+      if (r.ok) {
+        setShowPastFeed(false);
+        setPastFeed({ method: 'left_breast', startedAt: nowForDatetimeLocal(), durationMin: '15', amountMl: '' });
+      }
+      return r;
+    }, 'Past feed logged ✓');
   React.useEffect(() => {
     if (!props.activeFeed) { setElapsed(null); return; }
     const started = new Date(props.activeFeed.startedAt).getTime();
@@ -93,7 +113,15 @@ export default function HomeClient(props: Props) {
 
   // ── Push notifications ─────────────────────────────────────────────────────
   const [pushState, setPushState] = React.useState<'unknown' | 'unsupported' | 'off' | 'on'>('unknown');
+  const [iosNotInstalled, setIosNotInstalled] = React.useState(false);
   React.useEffect(() => {
+    const ua = navigator.userAgent;
+    const isIOS = /iP(hone|ad|od)/.test(ua) || (ua.includes('Mac') && navigator.maxTouchPoints > 1);
+    const isStandalone =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (navigator as any).standalone === true;
+    setIosNotInstalled(isIOS && !isStandalone);
+
     (async () => {
       if (!('serviceWorker' in navigator) || !('PushManager' in window) || !props.vapidPublicKey) {
         setPushState('unsupported');
@@ -203,18 +231,79 @@ export default function HomeClient(props: Props) {
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-2">
-            {(['left_breast', 'right_breast', 'bottle', 'spoon'] as const).map(m => (
-              <button
-                key={m}
-                className="btn bg-orange-100 py-5 text-lg text-orange-800 hover:bg-orange-200"
-                disabled={busy}
-                onClick={() => run(() => startFeed(m), `${FEED_LABELS[m]} timer started`)}
-              >
-                {FEED_LABELS[m]}
-              </button>
-            ))}
-          </div>
+          <>
+            <div className="grid grid-cols-2 gap-2">
+              {(['left_breast', 'right_breast', 'bottle', 'spoon'] as const).map(m => (
+                <button
+                  key={m}
+                  className="btn bg-orange-100 py-5 text-lg text-orange-800 hover:bg-orange-200"
+                  disabled={busy}
+                  onClick={() => run(() => startFeed(m), `${FEED_LABELS[m]} timer started`)}
+                >
+                  {FEED_LABELS[m]}
+                </button>
+              ))}
+            </div>
+
+            <button
+              className="text-sm font-medium text-orange-600"
+              onClick={() => setShowPastFeed(s => !s)}
+            >
+              {showPastFeed ? 'Cancel' : '+ Log a feed that already happened'}
+            </button>
+
+            {showPastFeed && (
+              <div className="space-y-2 border-t border-orange-50 pt-3">
+                <select
+                  className="input"
+                  value={pastFeed.method}
+                  onChange={e => setPastFeed(f => ({ ...f, method: e.target.value }))}
+                >
+                  {(['left_breast', 'right_breast', 'bottle', 'spoon'] as const).map(m => (
+                    <option key={m} value={m}>{FEED_LABELS[m]}</option>
+                  ))}
+                </select>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="label">Started</label>
+                    <input
+                      className="input"
+                      type="datetime-local"
+                      value={pastFeed.startedAt}
+                      onChange={e => setPastFeed(f => ({ ...f, startedAt: e.target.value }))}
+                    />
+                  </div>
+                  <div>
+                    <label className="label">Duration (min)</label>
+                    <input
+                      className="input"
+                      type="number"
+                      inputMode="numeric"
+                      value={pastFeed.durationMin}
+                      onChange={e => setPastFeed(f => ({ ...f, durationMin: e.target.value }))}
+                    />
+                  </div>
+                </div>
+                {(pastFeed.method === 'bottle' || pastFeed.method === 'spoon') && (
+                  <input
+                    className="input"
+                    type="number"
+                    inputMode="numeric"
+                    placeholder="Amount (ml) — optional"
+                    value={pastFeed.amountMl}
+                    onChange={e => setPastFeed(f => ({ ...f, amountMl: e.target.value }))}
+                  />
+                )}
+                <button
+                  className="btn w-full bg-orange-500 py-2.5 text-white hover:bg-orange-600"
+                  disabled={busy}
+                  onClick={savePastFeed}
+                >
+                  Save Feed
+                </button>
+              </div>
+            )}
+          </>
         )}
       </section>
 
@@ -307,6 +396,14 @@ export default function HomeClient(props: Props) {
           🔔 <span className="font-medium text-orange-600">Enable reminders on this device</span>
           {' '}— get a nudge at vitals time (morning &amp; evening).
         </button>
+      )}
+      {pushState === 'unsupported' && iosNotInstalled && (
+        <div className="card text-sm text-stone-600">
+          📱 <span className="font-medium text-orange-600">On iPhone:</span> tap the Share icon in
+          Safari → <span className="font-medium">Add to Home Screen</span>. Reminders (and this
+          notice) only work once BabySteps is opened from that home screen icon — it's an iOS
+          restriction, not a bug.
+        </div>
       )}
 
       {/* ── Today's activity ── */}

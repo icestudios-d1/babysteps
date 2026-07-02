@@ -174,6 +174,40 @@ export async function endFeed(id: string, amountMl?: number): Promise<Result> {
   return { ok: true };
 }
 
+export async function logPastFeed(input: {
+  method: string;
+  startedAt: string; // datetime-local, e.g. "2026-07-03T14:30"
+  durationMin: string;
+  amountMl?: string;
+}): Promise<Result> {
+  const user = await requireUser();
+  if (!['left_breast', 'right_breast', 'bottle', 'spoon'].includes(input.method))
+    return { ok: false, error: 'Invalid feed method.' };
+
+  const started = new Date(input.startedAt);
+  if (Number.isNaN(started.getTime())) return { ok: false, error: 'Invalid start time.' };
+  if (started.getTime() > Date.now() + 5 * 60_000)
+    return { ok: false, error: 'Start time is in the future.' };
+
+  const duration = parseFloat(input.durationMin);
+  if (!Number.isFinite(duration) || duration <= 0 || duration > 240)
+    return { ok: false, error: 'Duration should be 1–240 minutes.' };
+
+  const amount = input.amountMl?.trim() ? parseFloat(input.amountMl) : null;
+  if (amount !== null && (!Number.isFinite(amount) || amount < 0 || amount > 500))
+    return { ok: false, error: 'Amount should be 0–500 ml.' };
+
+  await db.insert(feeds).values({
+    method:     input.method,
+    startedAt:  started,
+    endedAt:    new Date(started.getTime() + duration * 60_000),
+    amountMl:   amount,
+    recordedBy: user.id,
+  });
+  refresh();
+  return { ok: true };
+}
+
 export async function deleteFeed(id: string): Promise<Result> {
   await requireUser();
   await db.delete(feeds).where(eq(feeds.id, id));
